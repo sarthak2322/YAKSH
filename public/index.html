@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YAKSH Bug Tracker</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light;--bg:#f5f6f8;--sf:#fff;--tx:#1c2430;--mu:#667085;--bd:#e1e5eb;--ac:#1f4e9c;--ac2:#e8effb}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#12161c;--sf:#1b212a;--tx:#e8ecf2;--mu:#98a2b3;--bd:#2c3440;--ac:#6fa0f0;--ac2:#1f2b40}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#12161c;--sf:#1b212a;--tx:#e8ecf2;--mu:#98a2b3;--bd:#2c3440;--ac:#6fa0f0;--ac2:#1f2b40}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.w{max-width:1000px;margin:0 auto;padding:14px}
+h1{font-size:19px;margin:0}.sub{color:var(--mu);font-size:12px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tabs{display:flex;gap:6px;margin:8px 0 12px;flex-wrap:wrap}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--sf);border:1px solid var(--bd);border-radius:7px;padding:6px 10px}
+button{cursor:pointer}button.p,.tab.on{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.5}
+textarea{width:100%;min-height:80px}input[type=text],select{width:100%}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:130px}
+.bug{cursor:pointer}.bug h3{margin:0 0 4px;font-size:15px}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;background:var(--ac2);color:var(--ac);margin-right:4px;border:1px solid var(--bd)}
+.s-Open{background:#fde8e8;color:#b42318}.s-In\ Progress{background:#fff4d6;color:#935c00}.s-Completed{background:#dcf5e4;color:#12703a}.s-On\ Hold,.s-Need\ Info{background:#e9e6fb;color:#4b3aa8}.s-Won\'t\ Fix{background:#eceff3;color:#475467}
+.media{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.media img,.media video{max-width:210px;max-height:160px;border-radius:7px;border:1px solid var(--bd)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}.k b{font-size:24px;display:block}
+.bar{display:flex;align-items:center;gap:8px;margin:4px 0}.bar span:first-child{width:110px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar i{display:block;height:14px;background:var(--ac);border-radius:4px;min-width:2px}.bar em{font-size:12px;color:var(--mu);font-style:normal}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px}
+.adm{border-top:1px dashed var(--bd);margin-top:8px;padding-top:8px}label{font-size:12px;color:var(--mu);display:block;margin:6px 0 2px}.hide{display:none}
+</style><script src="shim.js"></script></head><body><div class="w">
+<div class="top"><div><h1>YAKSH Bug Tracker</h1><div class="sub" id="who">Loading…</div></div><div class="row" style="flex:0"><button id="csv">Export CSV</button><button id="lo">Sign out</button></div></div>
+<div class="tabs"><button class="tab on" data-t="list">All bugs</button><button class="tab" data-t="new">Report a bug</button><button class="tab" data-t="rep">Analytics</button></div>
+<div id="v"></div></div>
+<script>
+const ZONES=["Agra","Bareilly","Gorakhpur","Kanpur","Lucknow","Meerut","Prayagraj","Varanasi"];
+const STAT=["Open","In Progress","On Hold","Need Info","Completed","Won't Fix"];
+const SEV=["Low","Medium","High","Critical"],PRI=["—","Low","Medium","High","Urgent"];
+const MODS=["Dashboard","Case Management","CCTNS Integration","Analytics/Reports","Login/Access","Maps","Other"];
+let db,assets,dl,bugs={},sts={},me={admin:false,zone:null,id:null},tab="list",open=null,F={st:"",zn:"",q:"",mg:false},busy=false;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const st=id=>(sts[id]||{}).status||"Open";
+const opts=(a,v)=>a.map(x=>`<option${x===v?" selected":""}>${esc(x)}</option>`).join("");
+const day=d=>(d||"").slice(0,10);
+function order(){return Object.keys(bugs).sort((a,b)=>(bugs[a].createdAt||"").localeCompare(bugs[b].createdAt||""))}
+function num(id){return order().indexOf(id)+1}
+function dups(id){return Object.keys(sts).filter(k=>sts[k].mergedInto===id&&bugs[k])}
+function head(){ $("#who").textContent=(me.admin?"Super Admin":me.zone?me.zone+" Zone":"Zone not selected")+" · bugs from all zones are visible to everyone; only Super Admin changes status"}
+function render(){head();if(tab==="new"&&$("#nt"))return;document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("on",b.dataset.t===tab));
+ if(!db){$("#v").innerHTML='<div class="card">Sign in (organization account) to use the tracker.</div>';return}
+ if(!me.admin&&!me.zone&&tab!=="rep"){zonePick();return}
+ ({list:list,new:form,rep:report})[tab]()}
+function zonePick(){$("#v").innerHTML=`<div class="card"><b>Select your zone</b><div class="sub">One-time setup for this account.</div><select id="zs">${opts(ZONES,"")}</select><p><button class="p" data-a="setzone">Continue</button></p></div>`}
+function list(){
+ const ids=order().reverse().filter(id=>{const b=bugs[id],s=sts[id]||{};
+  if(s.mergedInto&&!F.mg)return false;if(F.st&&st(id)!==F.st)return false;if(F.zn&&b.zone!==F.zn)return false;
+  return !F.q||(b.title+" "+b.desc+" #"+num(id)).toLowerCase().includes(F.q.toLowerCase())});
+ let h=`<div class="card row"><input id="fq" type="text" placeholder="Search title / #id" value="${esc(F.q)}"><select id="fs"><option value="">All status</option>${opts(STAT,F.st)}</select><select id="fz"><option value="">All zones</option>${opts(ZONES,F.zn)}</select><label style="margin:0"><input type="checkbox" id="fm" ${F.mg?"checked":""} style="width:auto"> show merged</label></div>`;
+ h+=ids.length?ids.map(card).join(""):'<div class="card sub">No bugs found.</div>';$("#v").innerHTML=h;
+ const fq=$("#fq");fq.oninput=e=>{F.q=e.target.value;const p=e.target.selectionStart;list();const n=$("#fq");n.focus();n.setSelectionRange(p,p)};
+ $("#fs").onchange=e=>{F.st=e.target.value;list()};$("#fz").onchange=e=>{F.zn=e.target.value;list()};$("#fm").onchange=e=>{F.mg=e.target.checked;list()}}
+function card(id){const b=bugs[id],s=sts[id]||{},o=open===id,d=dups(id);
+ let h=`<div class="card bug" data-a="tog" data-id="${id}"><h3>#${num(id)} · ${esc(b.title)}</h3>
+ <span class="pill s-${esc(st(id))}">${esc(st(id))}</span><span class="pill">${esc(b.zone)}</span><span class="pill">${esc(b.severity)}</span><span class="pill">${esc(b.module)}</span>${s.priority&&s.priority!=="—"?`<span class="pill">P: ${esc(s.priority)}</span>`:""}${d.length?`<span class="pill">+${d.length} merged</span>`:""}${s.mergedInto?`<span class="pill">merged → #${num(s.mergedInto)}</span>`:""}
+ <div class="sub">${esc(day(b.createdAt))}${b.media&&b.media.length?" · "+b.media.length+" attachment(s)":""}</div>`;
+ if(o){h+=`<p style="white-space:pre-wrap">${esc(b.desc)}</p>`;
+  if(b.media&&b.media.length)h+='<div class="media">'+b.media.map(m=>m.type==="video"?`<video src="${esc(m.url)}" controls></video>`:`<a href="${esc(m.url)}" target="_blank"><img src="${esc(m.url)}" alt=""></a>`).join("")+"</div>";
+  if(s.note)h+=`<p><b>Admin remark:</b> ${esc(s.note)}</p>`;
+  if(d.length)h+=`<div class="sub"><b>Duplicates merged here:</b> ${d.map(x=>"#"+num(x)+" ("+esc(bugs[x].zone)+")").join(", ")}</div>`;
+  if(me.admin)h+=`<div class="adm" data-stop="1"><div class="row"><div><label>Status</label><select id="as">${opts(STAT,st(id))}</select></div><div><label>Priority</label><select id="ap">${opts(PRI,s.priority||"—")}</select></div><div><label>Merge into (duplicate of)</label><select id="am"><option value="">— not merged —</option>${order().filter(x=>x!==id&&!(sts[x]||{}).mergedInto).map(x=>`<option value="${x}"${s.mergedInto===x?" selected":""}>#${num(x)} ${esc(bugs[x].title.slice(0,40))}</option>`).join("")}</select></div></div>
+  <label>Remark for zones</label><input type="text" id="an" value="${esc(s.note||"")}"><p><button class="p" data-a="save" data-id="${id}">Save</button> <button data-a="del" data-id="${id}">Delete bug</button></p></div>`}
+ return h+"</div>"}
+function form(){
+ $("#v").innerHTML=`<div class="card"><label>Zone</label>${me.admin?`<select id="nz">${opts(ZONES,"")}</select>`:`<input type="text" id="nz" value="${esc(me.zone)}" disabled>`}
+ <label>Title</label><input type="text" id="nt"><div class="row"><div><label>Module</label><select id="nm">${opts(MODS,"")}</select></div><div><label>Severity</label><select id="nv">${opts(SEV,"Medium")}</select></div></div>
+ <label>Description / steps to reproduce</label><textarea id="nd"></textarea>
+ ${assets?`<label>Screenshots / videos</label><input type="file" id="nf" multiple accept="image/*,video/*" style="width:100%">`:""}
+ <p><button class="p" data-a="submit" id="sb">Submit bug</button> <span class="sub" id="msg"></span></p></div>`}
+async function submit(){if(busy)return;const t=$("#nt").value.trim(),d=$("#nd").value.trim();if(!t||!d){$("#msg").textContent="Title and description are required.";return}
+ busy=true;$("#sb").disabled=true;$("#msg").textContent="Saving…";
+ try{const media=[];const fs=$("#nf")?[...$("#nf").files]:[];
+  for(const f of fs){$("#msg").textContent="Uploading "+f.name+"…";const r=await assets.upload(f);media.push({id:r.id,url:r.url,type:f.type.startsWith("video")?"video":"image"})}
+  const id="b"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+  await db.collection("bugs").doc(id).set({title:t,desc:d,zone:$("#nz").value,module:$("#nm").value,severity:$("#nv").value,media,by:me.id,createdAt:new Date().toISOString()});
+  tab="list";open=id;}catch(e){$("#msg").textContent="Failed: "+(e.message||e.code||e);busy=false;$("#sb").disabled=false;return}
+ busy=false;render()}
+async function save(id){const s=sts[id]||{},ns=$("#as").value,now=new Date().toISOString(),mg=$("#am").value;
+ const o={status:ns,priority:$("#ap").value,note:$("#an").value.trim(),mergedInto:mg||"",updatedAt:now,resolvedAt:ns==="Completed"?(s.resolvedAt||now):""};
+ try{await db.collection("status").doc(id).set(o)}catch(e){alert("Only Super Admin can change status.")}}
+function report(){
+ const all=Object.keys(bugs).filter(id=>!(sts[id]||{}).mergedInto),cnt=(f)=>{const m={};all.forEach(id=>{const k=f(id);m[k]=(m[k]||0)+1});return m};
+ const bars=(m,keys)=>{const mx=Math.max(1,...Object.values(m));return (keys||Object.keys(m)).map(k=>`<div class="bar"><span>${esc(k)}</span><i style="width:${(m[k]||0)/mx*55}%"></i><em>${m[k]||0}</em></div>`).join("")||'<div class="sub">No data</div>'};
+ const done=all.filter(id=>(sts[id]||{}).resolvedAt),avg=done.length?(done.reduce((a,id)=>a+(new Date(sts[id].resolvedAt)-new Date(bugs[id].createdAt)),0)/done.length/864e5).toFixed(1):"–";
+ const open_=all.filter(id=>!["Completed","Won't Fix"].includes(st(id))).length,mergedN=Object.keys(bugs).length-all.length;
+ const dd=[];for(let i=13;i>=0;i--){dd.push(new Date(Date.now()-i*864e5).toISOString().slice(0,10))}
+ const cr={},rs={};all.forEach(id=>{cr[day(bugs[id].createdAt)]=(cr[day(bugs[id].createdAt)]||0)+1;const r=day((sts[id]||{}).resolvedAt);if(r)rs[r]=(rs[r]||0)+1});
+ const k=(a,b)=>`<div class="card k"><b>${a}</b><span class="sub">${b}</span></div>`;
+ $("#v").innerHTML=`<div class="kpis">${k(all.length,"Unique bugs")}${k(open_,"Still open")}${k(done.length,"Completed")}${k(avg,"Avg days to resolve")}${k(mergedN,"Duplicates merged")}</div>
+ <div class="g2"><div class="card"><b>By status</b>${bars(cnt(id=>st(id)),STAT)}</div><div class="card"><b>By zone</b>${bars(cnt(id=>bugs[id].zone),ZONES)}</div>
+ <div class="card"><b>By severity</b>${bars(cnt(id=>bugs[id].severity),SEV)}</div><div class="card"><b>By module</b>${bars(cnt(id=>bugs[id].module),MODS)}</div>
+ <div class="card"><b>Reported, last 14 days</b>${bars(cr,dd)}</div><div class="card"><b>Resolved, last 14 days</b>${bars(rs,dd)}</div></div>`}
+document.addEventListener("click",async e=>{
+ const t=e.target.closest("[data-t]");if(t){tab=t.dataset.t;render();return}
+ const a=e.target.closest("[data-a]");if(!a)return;const id=a.dataset.id,act=a.dataset.a;
+ if(act==="tog"){if(e.target.closest("[data-stop]"))return;open=open===id?null:id;list()}
+ else if(act==="save")save(id);
+ else if(act==="del"){if(confirm("Delete this bug permanently?")){try{await db.collection("bugs").doc(id).delete();await db.collection("status").doc(id).delete()}catch(x){alert("Not allowed.")}}}
+ else if(act==="submit")submit();
+ else if(act==="setzone"){me.zone=$("#zs").value;db.collection("data/users/"+me.id).doc("profile").set({zone:me.zone});render()}});
+$("#csv").onclick=async()=>{if(!dl)return alert("Download not available here.");
+ const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"',rows=[["#","Title","Zone","Module","Severity","Status","Priority","Merged into","Reported","Resolved","Remark"]];
+ order().forEach(id=>{const b=bugs[id],s=sts[id]||{};rows.push([num(id),b.title,b.zone,b.module,b.severity,st(id),s.priority||"",s.mergedInto?num(s.mergedInto):"",day(b.createdAt),day(s.resolvedAt),s.note||""])});
+ try{await dl.save({filename:"yaksh-bugs.csv",data:new Blob([rows.map(r=>r.map(q).join(",")).join("\n")],{type:"text/csv"})})}catch(e){}};
+$("#lo").onclick=async()=>{await fetch("/api/logout",{method:"POST"});location.reload()};
+(async()=>{
+ try{const u=await claude.use("user");db=await claude.use("db");assets=await claude.use("assets");dl=await claude.use("downloads");
+  if(u){const v=await u.me();me.id=v.id;me.admin=await u.canEdit()}
+  if(db&&me.id&&!me.admin){try{const p=await db.collection("data/users/"+me.id).doc("profile").get();me.zone=(p.data()||{}).zone||null}catch(e){}}
+  if(db){db.collection("bugs").onSnapshot(s=>{bugs={};s.docs.forEach(d=>bugs[d.id]=d.data());render()});
+   db.collection("status").onSnapshot(s=>{sts={};s.docs.forEach(d=>sts[d.id]=d.data());render()})}
+ }catch(e){}
+ render()})();
+</script></body></html>
